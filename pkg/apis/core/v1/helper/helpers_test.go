@@ -717,3 +717,40 @@ func TestHugePageUnitSizeFromByteSize(t *testing.T) {
 		}
 	}
 }
+
+func TestAddOrUpdateTolerationInPodSpec(t *testing.T) {
+	other := v1.Toleration{Key: v1.TaintNodeUnreachable, Operator: v1.TolerationOpExists, Effect: v1.TaintEffectNoExecute}
+	forever := v1.Toleration{Key: v1.TaintNodeNotReady, Operator: v1.TolerationOpExists, Effect: v1.TaintEffectNoExecute}
+	seconds := int64(30)
+	timed := forever
+	timed.TolerationSeconds = &seconds
+
+	for _, tc := range []struct {
+		name    string
+		before  []v1.Toleration
+		add     v1.Toleration
+		want    []v1.Toleration
+		changed bool
+	}{
+		{"empty", nil, forever, []v1.Toleration{forever}, true},
+		{"append", []v1.Toleration{other}, forever, []v1.Toleration{other, forever}, true},
+		{"unchanged", []v1.Toleration{other, timed}, timed, []v1.Toleration{other, timed}, false},
+		{"replace", []v1.Toleration{timed, other}, forever, []v1.Toleration{forever, other}, true},
+		{"equal match last", []v1.Toleration{timed, forever}, forever, []v1.Toleration{forever, forever}, true},
+		{"equal match first", []v1.Toleration{forever, timed}, forever, []v1.Toleration{forever, forever}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := (&v1.PodSpec{Tolerations: tc.before}).DeepCopy()
+			original := spec.Tolerations
+			if got := AddOrUpdateTolerationInPodSpec(spec, &tc.add); got != tc.changed {
+				t.Errorf("updated = %v, want %v", got, tc.changed)
+			}
+			if !reflect.DeepEqual(spec.Tolerations, tc.want) {
+				t.Errorf("tolerations = %v, want %v", spec.Tolerations, tc.want)
+			}
+			if !reflect.DeepEqual(original, tc.before) {
+				t.Errorf("modified shared template tolerations: %v", original)
+			}
+		})
+	}
+}

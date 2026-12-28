@@ -18,7 +18,7 @@ package helper
 
 import (
 	"fmt"
-	"k8s.io/klog/v2"
+	"slices"
 	"strings"
 
 	v1 "k8s.io/api/core/v1"
@@ -27,8 +27,9 @@ import (
 	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/apimachinery/pkg/util/validation"
 	utilfeature "k8s.io/apiserver/pkg/util/feature"
-	"k8s.io/kubernetes/pkg/apis/core/helper"
+	"k8s.io/klog/v2"
 	"k8s.io/kubernetes/pkg/features"
+	"k8s.io/utils/ptr"
 )
 
 // IsExtendedResourceName returns true if:
@@ -264,28 +265,31 @@ func MatchTopologySelectorTerms(topologySelectorTerms []v1.TopologySelectorTerm,
 // AddOrUpdateTolerationInPodSpec tries to add a toleration to the toleration list in PodSpec.
 // Returns true if something was updated, false otherwise.
 func AddOrUpdateTolerationInPodSpec(spec *v1.PodSpec, toleration *v1.Toleration) bool {
-	podTolerations := spec.Tolerations
-
-	var newTolerations []v1.Toleration
-	updated := false
-	for i := range podTolerations {
-		if toleration.MatchToleration(&podTolerations[i]) {
-			if helper.Semantic.DeepEqual(toleration, podTolerations[i]) {
-				return false
-			}
-			newTolerations = append(newTolerations, *toleration)
-			updated = true
+	matched := false
+	var updated []v1.Toleration
+	for i := range spec.Tolerations {
+		existing := &spec.Tolerations[i]
+		if !toleration.MatchToleration(existing) {
 			continue
 		}
-
-		newTolerations = append(newTolerations, podTolerations[i])
+		matched = true
+		if ptr.Equal(toleration.TolerationSeconds, existing.TolerationSeconds) {
+			continue
+		}
+		// The DaemonSet controller may share this slice with the pod template.
+		if updated == nil {
+			updated = slices.Clone(spec.Tolerations)
+		}
+		updated[i] = *toleration
 	}
 
-	if !updated {
-		newTolerations = append(newTolerations, *toleration)
+	if !matched {
+		updated = slices.Concat(spec.Tolerations, []v1.Toleration{*toleration})
 	}
-
-	spec.Tolerations = newTolerations
+	if updated == nil {
+		return false
+	}
+	spec.Tolerations = updated
 	return true
 }
 
